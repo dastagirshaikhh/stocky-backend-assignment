@@ -54,6 +54,7 @@ func main() {
 	portfolioHandler := handlers.NewPortfolioHandler(portfolioService, logger)
 
 	router := gin.New()
+	router.Use(gin.Logger())
 	router.Use(gin.Recovery())
 
 	router.GET("/health", func(c *gin.Context) {

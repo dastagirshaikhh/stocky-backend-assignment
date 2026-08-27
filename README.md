@@ -1,61 +1,157 @@
 # Stocky Backend Assignment
 
-Go + Gin + PostgreSQL service for rewarding fractional stock units, maintaining auditable ledger activity, and exposing current plus historical INR valuation APIs.
+A small Go backend for handling stock rewards for Stocky's users.
 
-## Stack
+The service:
+
+- Records stock rewards
+- Calculates brokerage, STT, and GST
+- Maintains a double-entry ledger
+- Handles duplicate reward requests using idempotency
+- Stores stock-price snapshots
+- Calculates current and historical portfolio values
+- Supports reward adjustments
+
+## Tech Stack
 
 - Go
 - Gin
-- PostgreSQL database: `assignment`
-- `pgx/pgxpool`
-- `shopspring/decimal`
-- `logrus`
-
-## What Is Implemented
-
-- `POST /reward`
-- `POST /reward-adjustment`
-- `GET /today-stocks/{userId}`
-- `GET /historical-inr/{userId}`
-- `GET /stats/{userId}`
-- `GET /portfolio/{userId}`
-- Idempotent reward and adjustment creation
-- Decimal-safe quantity and INR handling
-- Hourly mock price refresh for active stocks discovered from the database
-- Stale-price enforcement in current and historical valuation flows
-- Corporate-action projection for stock splits, mergers, and delisting
-- Graceful HTTP and background-updater shutdown
+- PostgreSQL
+- pgx
+- shopspring/decimal
 
 ## Project Structure
 
 ```text
-cmd/server/main.go
-internal/config
-internal/database
-internal/handlers
-internal/models
-internal/repository
-internal/services
-migrations
-postman/Stocky.postman_collection.json
+stocky-backend-assignment/
+│
+├── cmd/
+│   └── server/
+│       └── main.go
+│
+├── internal/
+│   ├── config/              # Environment configuration
+│   ├── database/            # PostgreSQL connection
+│   ├── handlers/            # HTTP handlers
+│   ├── models/              # Request/response models
+│   ├── repository/          # Database queries
+│   └── services/            # Business logic
+│
+├── migrations/
+│   ├── 001_initial_schema.sql
+│   ├── 002_seed_data.sql
+│   └── 003_assignment_extensions.sql
+│
+├── postman/
+│   └── Stocky.postman_collection.json
+│
+├── .env.example
+├── .gitignore
+├── go.mod
+├── go.sum
+└── README.md
 ```
 
-## Environment
+## How It Works
 
-Copy `.env.example` to `.env` and set placeholders with local values.
-
-```env
-DATABASE_URL=postgres://postgres:YOUR_POSTGRES_PASSWORD@localhost:5432/assignment
-PORT=8080
-PRICE_STALE_AFTER_MINUTES=120
+```text
+Client
+  |
+  v
+HTTP API
+  |
+  v
+Handler
+  |
+  v
+Service Layer
+  |
+  +-------------------+
+  |                   |
+  v                   v
+Repository        Price Service
+  |                   |
+  v                   v
+PostgreSQL        Stock Prices
 ```
 
-`.env` is ignored by git. Keep real secrets out of the repository.
+For a reward:
+
+```text
+POST /reward
+      |
+      v
+Validate request
+      |
+      v
+Check idempotency
+      |
+      v
+Check user + stock
+      |
+      v
+Get stock price
+      |
+      v
+Calculate fees
+      |
+      v
+PostgreSQL transaction
+      |
+      +--> reward_events
+      +--> ledger_transactions
+      +--> ledger_entries
+      |
+      v
+Commit
+```
+
+## Database
+
+Main tables:
+
+- `users`
+- `stocks`
+- `stock_prices`
+- `reward_events`
+- `ledger_accounts`
+- `ledger_transactions`
+- `ledger_entries`
+- `reward_adjustments`
+- `corporate_actions`
+
+### Relationships
+
+```mermaid
+erDiagram
+    USERS ||--o{ REWARD_EVENTS : receives
+    STOCKS ||--o{ REWARD_EVENTS : rewarded
+    STOCKS ||--o{ STOCK_PRICES : has
+    LEDGER_TRANSACTIONS ||--o{ LEDGER_ENTRIES : contains
+    LEDGER_ACCOUNTS ||--o{ LEDGER_ENTRIES : uses
+    REWARD_EVENTS ||--o{ REWARD_ADJUSTMENTS : adjusted
+```
+
+Stock quantities use `NUMERIC(18,6)` and INR amounts use `NUMERIC(18,4)`.
+
+The application uses `shopspring/decimal` for calculations.
 
 ## Setup
 
-1. Create PostgreSQL database `assignment`.
-2. Run migrations in order:
+Create a PostgreSQL database named:
+
+```text
+assignment
+```
+
+Create a `.env` file:
+
+```env
+DATABASE_URL=postgres://postgres:YOUR_PASSWORD@localhost:5432/assignment
+PORT=8080
+```
+
+Run the migrations in order:
 
 ```powershell
 psql -U postgres -d assignment -f migrations\001_initial_schema.sql
@@ -63,146 +159,53 @@ psql -U postgres -d assignment -f migrations\002_seed_data.sql
 psql -U postgres -d assignment -f migrations\003_assignment_extensions.sql
 ```
 
-3. Start the API:
+Install dependencies:
+
+```powershell
+go mod tidy
+```
+
+## Run
 
 ```powershell
 go run ./cmd/server
 ```
 
-## Seed Data
+Or build and run:
 
-Users:
+```powershell
+go build -o stocky-server.exe ./cmd/server
+.\stocky-server.exe
+```
 
-- `00000000-0000-0000-0000-000000000001`
-- `00000000-0000-0000-0000-000000000002`
+The API runs on:
 
-Stocks:
+```text
+http://localhost:8080
+```
 
-- `RELIANCE`
-- `TCS`
-- `INFOSYS`
+## API Endpoints
 
-## Database Design
+### Health
 
-Core tables:
+```http
+GET /health
+```
 
-- `users`
-- `stocks`
-- `stock_prices`
-- `reward_events`
-- `reward_adjustments`
-- `corporate_actions`
-- `ledger_transactions`
-- `ledger_entries`
-- `ledger_accounts`
+Response:
 
-Important constraints:
+```json
+{
+  "status": "ok",
+  "database": "connected"
+}
+```
 
-- stock quantities: `NUMERIC(18,6)`
-- INR amounts: `NUMERIC(18,4)`
-- unique idempotency keys on `reward_events` and `reward_adjustments`
-- positive quantity checks
-- foreign keys for rewards, adjustments, stocks, and ledger rows
-- indexes for reward-by-user/date, price-by-symbol/time, and action-by-symbol/effective time
+### Create Reward
 
-## Accounting Model
-
-The implementation keeps stock units and INR postings mathematically separate.
-
-Stock-unit subledger for a reward:
-
-1. `DEBIT STOCKY_STOCK_INVENTORY`
-2. `CREDIT STOCK_PURCHASE_CLEARING`
-3. `DEBIT USER_STOCK_HOLDINGS`
-4. `CREDIT STOCKY_STOCK_INVENTORY`
-
-INR subledger for the same reward:
-
-1. `DEBIT STOCK_INVENTORY_CAPITAL` for purchase value
-2. `DEBIT BROKERAGE_EXPENSE`
-3. `DEBIT STT_EXPENSE`
-4. `DEBIT GST_EXPENSE`
-5. `CREDIT STOCKY_CASH` for purchase value plus fees
-
-Adjustment/refund ledger:
-
-1. `DEBIT STOCKY_STOCK_INVENTORY`
-2. `CREDIT USER_STOCK_HOLDINGS`
-
-Notes:
-
-- monetary entries balance independently from stock-unit entries
-- quantities and INR are never mixed in one ledger line
-- original reward events are immutable
-- adjustments create new transactions that reference the original reward
-
-## Rounding Policy
-
-- quantities are validated to at most 6 fractional digits
-- INR is persisted/output at 4 fractional digits
-- calculations use `shopspring/decimal`
-- rounding mode at persistence/output boundaries is banker's rounding (`RoundBank`)
-- calculations are not rounded early unless a persistence/output boundary requires it
-
-## Price Policy
-
-- stock prices are timestamped in `stock_prices`
-- the stale threshold is `PRICE_STALE_AFTER_MINUTES`, default `120`
-- the hourly updater marks old snapshots stale and writes fresh snapshots for currently active stocks
-- valuation APIs resolve a price as of the valuation timestamp and reject prices older than the threshold
-- `/portfolio`, `/stats`, and `/historical-inr` do not silently use stale prices
-
-Current valuation behavior:
-
-- if every holding has a usable price, `valuation_status` is `available`
-- if any holding lacks a usable price, the response stays `200` but returns `valuation_status: "unavailable"` plus an `unavailable_reason`
-
-Historical valuation behavior:
-
-- days are generated from the user's first holding event through the day before the request date
-- each day uses end-of-day holdings in IST
-- each holding is valued with the latest usable price on or before that day-end timestamp
-- days without holdings return `0.0000`
-- if any symbol for a day has no usable price, that day is returned with `valuation_status: "unavailable"`
-
-## Corporate Actions
-
-Corporate actions are modeled in `corporate_actions` with:
-
-- `action_type`
-- `stock_symbol`
-- `target_symbol` for mergers
-- `ratio_numerator`
-- `ratio_denominator`
-- `effective_at`
-- `metadata`
-
-Supported behavior:
-
-- split: multiplies the quantity on the same symbol
-- merger: converts source quantity into target-symbol quantity
-- delisting: blocks new rewards after the effective timestamp; holdings remain auditable and may become unpriced if no valid market price exists
-
-Holdings are projected by replaying reward events, adjustment events, and corporate actions in time order.
-
-## Idempotency And Concurrency
-
-Both creation endpoints use:
-
-- client-supplied `idempotency_key`
-- a deterministic request hash
-- a fast read path for retries
-- a second read inside the database transaction
-- the database unique constraint as final duplicate protection
-
-Semantics:
-
-- same key + identical request => return the existing created record safely
-- same key + different request => `409 Conflict`
-
-## APIs
-
-### `POST /reward`
+```http
+POST /reward
+```
 
 Request:
 
@@ -216,60 +219,82 @@ Request:
 }
 ```
 
-Success:
+Successful response:
+
+```text
+201 Created
+```
+
+### Today's Stocks
+
+```http
+GET /today-stocks/{userId}
+```
+
+Example response:
 
 ```json
 {
-  "message": "reward created successfully",
-  "reward": {
-    "id": "uuid",
-    "user_id": "00000000-0000-0000-0000-000000000001",
-    "stock_symbol": "TCS",
-    "quantity": "2.500000",
-    "rewarded_at": "2026-08-27T13:00:00Z",
-    "idempotency_key": "reward-001",
-    "created_at": "2026-08-27T13:00:01Z"
-  }
+  "user_id": "00000000-0000-0000-0000-000000000001",
+  "stocks": [
+    {
+      "stock_symbol": "TCS",
+      "quantity": "2.500000"
+    }
+  ]
 }
 ```
 
-Validation:
+### Historical INR
 
-- invalid UUID => `400`
-- invalid quantity/precision => `400`
-- invalid timestamp/body => `400`
-- unknown user => `404`
-- unknown, inactive, merged-away, or delisted stock => `404`
-- idempotency conflict => `409`
+```http
+GET /historical-inr/{userId}
+```
 
-### `POST /reward-adjustment`
-
-Request:
+Example response:
 
 ```json
 {
-  "reward_id": "uuid-of-original-reward",
-  "quantity": "1.000000",
-  "adjusted_at": "2026-08-27T15:00:00Z",
-  "idempotency_key": "adjustment-001",
-  "reason": "manual refund"
+  "user_id": "00000000-0000-0000-0000-000000000001",
+  "history": [
+    {
+      "date": "2026-08-26",
+      "inr_value": "1500.0000"
+    }
+  ]
 }
 ```
 
-Behavior:
+### Stats
 
-- original reward is preserved
-- adjustment quantity is tracked in original reward units
-- if splits/mergers occurred between reward time and adjustment time, the stored effective symbol/quantity is transformed at adjustment creation time
-- cumulative adjustments cannot exceed the original reward quantity
+```http
+GET /stats/{userId}
+```
 
-### `GET /today-stocks/{userId}`
+Example response:
 
-Returns the current-day rewarded quantities grouped by symbol.
+```json
+{
+  "user_id": "00000000-0000-0000-0000-000000000001",
+  "today_shares": [
+    {
+      "stock_symbol": "TCS",
+      "quantity": "2.500000"
+    }
+  ],
+  "current_portfolio_inr": "2642.5000"
+}
+```
 
-### `GET /portfolio/{userId}`
+### Portfolio
 
-Example available response:
+Bonus endpoint:
+
+```http
+GET /portfolio/{userId}
+```
+
+Example response:
 
 ```json
 {
@@ -279,92 +304,213 @@ Example available response:
       "stock_symbol": "TCS",
       "quantity": "2.500000",
       "price": "1057.0000",
-      "inr_value": "2642.5000",
-      "valuation_status": "available"
+      "inr_value": "2642.5000"
     }
   ],
-  "total_inr": "2642.5000",
-  "valuation_status": "available"
+  "total_inr": "2642.5000"
 }
 ```
 
-Example unavailable response:
+### Reward Adjustment
 
-```json
-{
-  "user_id": "00000000-0000-0000-0000-000000000001",
-  "holdings": [
-    {
-      "stock_symbol": "TCS",
-      "quantity": "2.500000",
-      "valuation_status": "unavailable",
-      "unavailable_reason": "latest price for TCS is stale"
-    }
-  ],
-  "valuation_status": "unavailable",
-  "unavailable_reason": "latest price for TCS is stale"
-}
+```http
+POST /reward-adjustment
 ```
 
-### `GET /historical-inr/{userId}`
+Creates a separate adjustment/reversal transaction without changing the original reward record.
 
-Example response:
+## Idempotency
 
-```json
-{
-  "user_id": "00000000-0000-0000-0000-000000000001",
-  "history": [
-    {
-      "date": "2026-08-25",
-      "valuation_status": "unavailable",
-      "unavailable_reason": "no historical price snapshot is available for TCS"
-    },
-    {
-      "date": "2026-08-26",
-      "inr_value": "5500.0000",
-      "valuation_status": "available"
-    }
-  ]
-}
+Each reward request has an `idempotency_key`.
+
+A SHA-256 request hash is generated from:
+
+```text
+user_id|stock_symbol|quantity|rewarded_at
 ```
 
-### `GET /stats/{userId}`
+Behavior:
 
-Returns today's grouped rewards plus current portfolio valuation status.
+```text
+Same idempotency key + same request
+    -> existing reward is returned
 
-## Validation Rules
+Same idempotency key + different request
+    -> 409 Conflict
+```
 
-- `user_id` and `reward_id` must be UUIDs
-- `stock_symbol` is trimmed and normalized to uppercase
-- stock symbols accept only letters, digits, `.`, `_`, `-`
-- `quantity` must be positive, within `NUMERIC(18,6)`, and use at most 6 fractional digits
-- `idempotency_key` must be non-empty and at most 255 chars
-- `reason` is required for adjustments
+The database also has a unique constraint on the idempotency key.
 
-## Failure Handling
+## Fees
 
-- structured logging uses `logrus`
-- handlers return sanitized JSON errors
-- unexpected internal errors return `500` without leaking SQL details
-- background updater failures are logged and do not crash the process
+For a purchase value:
 
-## Scaling Notes
+```text
+purchase value = quantity × stock price
+```
 
-- HTTP nodes are stateless
-- DB uniqueness keeps idempotency safe across multiple instances
-- price refresh can move to a dedicated worker later
-- replay-based holdings projection is simple and auditable; for larger scale it can be replaced with materialized balances or snapshots without changing API semantics
+Fees are calculated as:
+
+```text
+Brokerage = purchase value × 0.1%
+
+STT = purchase value × 0.1%
+
+GST = Brokerage × 18%
+```
+
+The fees are tracked internally in the ledger.
+
+## Double-Entry Ledger
+
+A successful reward creates one ledger transaction with entries for:
+
+```text
+USER_STOCK_HOLDINGS
+STOCKY_STOCK_INVENTORY
+
+STOCK_PURCHASE_EXPENSE
+BROKERAGE_EXPENSE
+STT_EXPENSE
+GST_EXPENSE
+STOCKY_CASH
+```
+
+Stock movement:
+
+```text
+DEBIT  USER_STOCK_HOLDINGS
+CREDIT STOCKY_STOCK_INVENTORY
+```
+
+INR movement:
+
+```text
+DEBIT  STOCK_PURCHASE_EXPENSE
+DEBIT  BROKERAGE_EXPENSE
+DEBIT  STT_EXPENSE
+DEBIT  GST_EXPENSE
+CREDIT STOCKY_CASH
+```
+
+Reward creation and ledger writes happen in the same PostgreSQL transaction.
+
+## Hourly Stock Prices
+
+A background Go ticker refreshes mock stock prices every hour.
+
+The prices are stored in `stock_prices` with:
+
+- price
+- price time
+- fetch time
+- stale status
+
+The latest persisted price is used for portfolio valuation.
+
+## Precision
+
+Stock quantities:
+
+```text
+NUMERIC(18,6)
+```
+
+INR amounts:
+
+```text
+NUMERIC(18,4)
+```
+
+Application calculations use `shopspring/decimal` to avoid floating-point rounding issues.
+
+## Edge Cases
+
+### Duplicate rewards
+
+Handled using the idempotency key, request hash, and database unique constraint.
+
+### Stock splits
+
+Corporate actions are kept separate from the original reward records so historical rewards do not need to be rewritten.
+
+### Mergers
+
+Corporate-action records can map an old security to a successor security while preserving historical records.
+
+### Delisting
+
+New rewards are only accepted for active stocks. Existing historical rewards remain available.
+
+### Price downtime
+
+The system keeps persisted price snapshots and tracks freshness using `is_stale`.
+
+### Rounding
+
+Decimal arithmetic is used for stock and INR calculations.
+
+### Adjustments / refunds
+
+Adjustments are stored separately and represented through ledger transactions so the original reward history remains intact.
+
+## Scaling
+
+The API layer is stateless and can be scaled horizontally behind a load balancer.
+
+For higher traffic:
+
+- PostgreSQL read replicas can handle read-heavy queries
+- Recent price data can be cached
+- Price refreshes can run in background workers
+- Non-critical processing can be moved to asynchronous jobs
+
+PostgreSQL remains the source of truth for rewards and ledger data.
+
+## Testing
+
+Format:
+
+```powershell
+go fmt ./...
+```
+
+Update dependencies:
+
+```powershell
+go mod tidy
+```
+
+Run tests:
+
+```powershell
+go test ./...
+```
+
+Run the race detector:
+
+```powershell
+go test -race ./...
+```
+
+Run static analysis:
+
+```powershell
+go vet ./...
+```
+
+Build:
+
+```powershell
+go build -o stocky-server.exe ./cmd/server
+```
 
 ## Postman
 
-`postman/Stocky.postman_collection.json` includes the implemented endpoints and common retry/conflict/error examples.
+The Postman collection is available at:
 
-## Verification Commands
-
-```powershell
-gofmt -w .
-go test ./...
-go vet ./...
-go test -race ./...
-go build ./...
+```text
+postman/Stocky.postman_collection.json
 ```
+
+It contains the API endpoints along with idempotency and validation test cases.
