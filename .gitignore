@@ -1,0 +1,14 @@
+.env
+.idea/
+*.log
+.gocache/
+
+# Go
+/bin/
+/vendor/
+
+# OS
+.DS_Store
+Thumbs.db
+# Build artifacts
+*.exe

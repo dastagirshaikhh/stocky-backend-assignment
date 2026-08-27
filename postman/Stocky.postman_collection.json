@@ -1,0 +1,609 @@
+{
+  "info": {
+    "_postman_id": "9c6f7d2d-2d6f-4c6e-a0df-6f6c8c0f2f41",
+    "name": "Stocky Backend Assignment",
+    "description": "Postman collection for the Stocky Backend Assignment. Covers health, reward creation, idempotency, validation, portfolio, today's rewards, historical INR valuation, statistics, and reward adjustments.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "user_id",
+      "value": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "key": "unknown_user_id",
+      "value": "00000000-0000-0000-0000-000000000099"
+    },
+    {
+      "key": "stock_symbol",
+      "value": "TCS"
+    },
+    {
+      "key": "idempotency_key",
+      "value": "postman-reward-001"
+    },
+    {
+      "key": "adjustment_idempotency_key",
+      "value": "postman-adjustment-001"
+    },
+    {
+      "key": "reward_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Health response is valid', function () {",
+                  "    pm.expect(json.status).to.eql('ok');",
+                  "    pm.expect(json.database).to.eql('connected');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Rewards",
+      "item": [
+        {
+          "name": "Create Reward",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"stock_symbol\": \"{{stock_symbol}}\",\n  \"quantity\": \"2.500000\",\n  \"rewarded_at\": \"2026-08-27T13:00:00Z\",\n  \"idempotency_key\": \"{{idempotency_key}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Reward is returned', function () {",
+                  "    pm.expect(json.message).to.eql('reward created successfully');",
+                  "    pm.expect(json.reward).to.have.property('id');",
+                  "});",
+                  "",
+                  "if (json.reward && json.reward.id) {",
+                  "    pm.collectionVariables.set('reward_id', json.reward.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Idempotent Replay",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"stock_symbol\": \"{{stock_symbol}}\",\n  \"quantity\": \"2.500000\",\n  \"rewarded_at\": \"2026-08-27T13:00:00Z\",\n  \"idempotency_key\": \"{{idempotency_key}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Existing reward is returned', function () {",
+                  "    pm.expect(json.reward).to.have.property('id');",
+                  "});",
+                  "",
+                  "pm.test('Reward ID matches stored ID', function () {",
+                  "    pm.expect(json.reward.id).to.eql(pm.collectionVariables.get('reward_id'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Idempotency Conflict",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"stock_symbol\": \"{{stock_symbol}}\",\n  \"quantity\": \"5.000000\",\n  \"rewarded_at\": \"2026-08-27T13:00:00Z\",\n  \"idempotency_key\": \"{{idempotency_key}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', function () {",
+                  "    pm.response.to.have.status(409);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Conflict response is correct', function () {",
+                  "    pm.expect(json.error).to.eql('idempotency key has already been used with a different request');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid Quantity",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"stock_symbol\": \"{{stock_symbol}}\",\n  \"quantity\": \"0\",\n  \"rewarded_at\": \"2026-08-27T13:00:00Z\",\n  \"idempotency_key\": \"postman-invalid-quantity\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Quantity error is returned', function () {",
+                  "    pm.expect(json.error).to.eql('quantity must be greater than zero');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{unknown_user_id}}\",\n  \"stock_symbol\": \"{{stock_symbol}}\",\n  \"quantity\": \"1.000000\",\n  \"rewarded_at\": \"2026-08-27T13:00:00Z\",\n  \"idempotency_key\": \"postman-unknown-user\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown Stock",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"stock_symbol\": \"UNKNOWN\",\n  \"quantity\": \"1.000000\",\n  \"rewarded_at\": \"2026-08-27T13:00:00Z\",\n  \"idempotency_key\": \"postman-unknown-stock\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid JSON",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"user_id\":"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Portfolio",
+      "item": [
+        {
+          "name": "Today Stocks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/today-stocks/{{user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "today-stocks",
+                "{{user_id}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Today stocks response is valid', function () {",
+                  "    pm.expect(json.user_id).to.eql(pm.collectionVariables.get('user_id'));",
+                  "    pm.expect(json.stocks).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Historical INR",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/historical-inr/{{user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "historical-inr",
+                "{{user_id}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Historical response is valid', function () {",
+                  "    pm.expect(json.user_id).to.eql(pm.collectionVariables.get('user_id'));",
+                  "    pm.expect(json.history).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Portfolio",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/portfolio/{{user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "portfolio",
+                "{{user_id}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Portfolio response is valid', function () {",
+                  "    pm.expect(json.user_id).to.eql(pm.collectionVariables.get('user_id'));",
+                  "    pm.expect(json.holdings).to.be.an('array');",
+                  "    pm.expect(json).to.have.property('total_inr');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/stats/{{user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "stats",
+                "{{user_id}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Stats response is valid', function () {",
+                  "    pm.expect(json.user_id).to.eql(pm.collectionVariables.get('user_id'));",
+                  "    pm.expect(json.today_shares).to.be.an('array');",
+                  "    pm.expect(json).to.have.property('current_portfolio_inr');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown Portfolio User",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/portfolio/{{unknown_user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "portfolio",
+                "{{unknown_user_id}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Adjustments",
+      "item": [
+        {
+          "name": "Create Reward Adjustment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reward_id\": \"{{reward_id}}\",\n  \"quantity\": \"1.000000\",\n  \"adjusted_at\": \"2026-08-27T15:00:00Z\",\n  \"idempotency_key\": \"{{adjustment_idempotency_key}}\",\n  \"reason\": \"Postman adjustment test\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/reward-adjustment",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reward-adjustment"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is successful', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('Adjustment response is valid', function () {",
+                  "    pm.expect(json).to.have.property('adjustment');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
